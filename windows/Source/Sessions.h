@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "Settings.h"
 #include "Library.h"
+#include <set>
 
 namespace lev {
 
@@ -38,6 +39,8 @@ public:
     bool moving = false;
 
     std::vector<Session> list;
+    /// Takes whose session.json is still in the cloud. Each joins the list once it has downloaded.
+    std::set<juce::File> waiting;
     juce::File selected;
     bool recording = false, playing = false, liveReamp = false;
     int idleTicks = 0;   // ticks with nothing playing while audio is on only for playback
@@ -123,6 +126,11 @@ private:
     int retireCountdown = 0;
     std::atomic<int> waveGen { 0 };
 
+    std::set<juce::File> fetching;
+    void fetchWaiting();
+    static std::optional<Session> read(const juce::File& dir);
+    /// A cloud drive's placeholder: listed with its real size, but its contents aren't on this computer. Asking doesn't download it.
+    static bool cloudOnly(const juce::File& f);
     void save(const Session& s);
     void drain();
     const float* hand(std::vector<float> x);

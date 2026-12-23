@@ -27,4 +27,8 @@ int currentThreadPriority();
 /// "time critical", "highest", ... for a value from currentThreadPriority().
 std::string priorityName(int p);
 
+/// A cloud drive's placeholder (OneDrive, iCloud Drive, ...): opening it would wait for a download. Asking doesn't
+/// start one. `path` is UTF-8.
+bool isCloudOnly(const std::string& path);
+
 }

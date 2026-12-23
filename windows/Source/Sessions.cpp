@@ -1,5 +1,6 @@
 #include "Sessions.h"
 #include "Model.h"
+#include "SysInfo.h"
 #include <regex>
 
 namespace lev {
@@ -144,8 +145,9 @@ double Sessions::fixWavHeader(const juce::File& f) {
 void Sessions::recover(const juce::File& dir) {
     const auto dry = dir.getChildFile("dry.wav"), wet = dir.getChildFile("wet.wav"), meta = dir.getChildFile("session.json");
     if (!dry.existsAsFile() && !wet.existsAsFile()) return;
+    // a take with its session file was finished properly; and never wait here for a cloud download
+    if (meta.existsAsFile() || cloudOnly(dry) || cloudOnly(wet)) return;
     const double dd = dry.existsAsFile() ? fixWavHeader(dry) : -1, wd = wet.existsAsFile() ? fixWavHeader(wet) : -1;
-    if (meta.existsAsFile()) return;
     // folder names are "YYYY-MM-DD HH.MM.SS[ name]"
     const auto n = dir.getFileName();
     juce::Time date = dir.getCreationTime();
@@ -163,24 +165,63 @@ void Sessions::recover(const juce::File& dir) {
     meta.replaceWithText(juce::JSON::toString(juce::var(o)));
 }
 
+static bool newerFirst(const Session& a, const Session& b) { return a.date > b.date; }
+
+bool Sessions::cloudOnly(const juce::File& f) { return sysinfo::isCloudOnly(f.getFullPathName().toStdString()); }
+
+std::optional<Session> Sessions::read(const juce::File& d) {
+    const auto v = juce::JSON::parse(d.getChildFile("session.json").loadFileAsString());
+    if (!v.isObject()) return {};
+    Session s; s.dir = d;
+    s.name = v["name"].toString(); s.preset = v["preset"].toString(); s.source = v["source"].toString();
+    s.date = juce::Time::fromISO8601(v["date"].toString());
+    s.duration = (double) v["duration"];
+    if (v["settings"].isObject()) s.settings = Settings::fromJSON(v["settings"]);
+    return s;
+}
+
 void Sessions::refresh() {
-    list.clear();
-    for (const auto& e : juce::RangedDirectoryIterator(root(), false, "*", juce::File::findDirectories))
-        if (!(recording && e.getFile() == recDir)) recover(e.getFile());
-    for (const auto& e : juce::RangedDirectoryIterator(root(), false, "*", juce::File::findDirectories)) {
-        const auto d = e.getFile();
-        const auto v = juce::JSON::parse(d.getChildFile("session.json").loadFileAsString());
-        if (!v.isObject()) continue;
-        Session s; s.dir = d;
-        s.name = v["name"].toString(); s.preset = v["preset"].toString(); s.source = v["source"].toString();
-        s.date = juce::Time::fromISO8601(v["date"].toString());
-        s.duration = (double) v["duration"];
-        if (v["settings"].isObject()) s.settings = Settings::fromJSON(v["settings"]);
-        list.push_back(std::move(s));
+    const auto known = std::move(list);
+    list.clear(); waiting.clear();
+    std::vector<juce::File> dirs;   // listed first: recover() adds files
+    for (const auto& e : juce::RangedDirectoryIterator(root(), false, "*", juce::File::findDirectories)) dirs.push_back(e.getFile());
+    for (const auto& d : dirs) {
+        // Opening a file that's only in the cloud waits for its download, for ever if the drive is offline, so
+        // never do that here: this runs at launch, before the window is up.
+        if (cloudOnly(d) || cloudOnly(d.getChildFile("session.json"))) {
+            const auto k = std::find_if(known.begin(), known.end(), [&](const Session& s) { return s.dir == d; });
+            if (k != known.end()) list.push_back(*k); else waiting.insert(d);
+            continue;
+        }
+        if (!(recording && d == recDir)) recover(d);
+        if (auto s = read(d)) list.push_back(std::move(*s));
     }
-    std::sort(list.begin(), list.end(), [](const Session& a, const Session& b) { return a.date > b.date; });
+    std::sort(list.begin(), list.end(), newerFirst);
     if (selected != juce::File() && current() == nullptr) selected = juce::File();
+    fetchWaiting();
     m.changed();
+}
+
+void Sessions::fetchWaiting() {
+    std::vector<juce::File> todo;
+    for (const auto& d : waiting) if (fetching.insert(d).second) todo.push_back(d);
+    if (todo.empty()) return;
+    juce::Thread::launch([this, todo, flag = alive] {
+        for (const auto& d : todo) {
+            if (!flag->load()) return;
+            auto s = read(d);   // waits for the download
+            juce::MessageManager::callAsync([this, flag, d, s = std::move(s)] {
+                if (!flag->load()) return;
+                fetching.erase(d);
+                // not waiting any more: the recordings folder changed, or a refresh already listed it.
+                // Still nothing: offline, so it stays waiting and the next refresh tries again.
+                if (!s || waiting.erase(d) == 0) return;
+                list.push_back(*s);
+                std::sort(list.begin(), list.end(), newerFirst);
+                m.changed();
+            });
+        }
+    });
 }
 
 void Sessions::save(const Session& s) {

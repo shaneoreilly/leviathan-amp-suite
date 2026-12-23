@@ -180,13 +180,55 @@ final class Sessions: ObservableObject {
 
     func refresh() {
         let dirs = (try? FileManager.default.contentsOfDirectory(at: Sessions.root, includingPropertiesForKeys: nil)) ?? []
-        for d in dirs where d != recDir { Sessions.recover(d) }
-        list = dirs.compactMap { d in
-            guard let data = try? Data(contentsOf: d.appendingPathComponent("session.json")),
-                  let meta = SessionMeta.decode(data) else { return nil }
-            return Session(id: d, meta: meta)
-        }.sorted { $0.meta.date > $1.meta.date }
+        let known = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var takes: [Session] = [], cloud: [URL] = []
+        for d in dirs {
+            // Opening a file that's only in the cloud waits for its download, for ever if the drive is offline, so
+            // never do that here: this runs at launch, before the window is up.
+            if Sessions.cloudOnly(d) || Sessions.cloudOnly(d.appendingPathComponent("session.json")) {
+                if let s = known[d] { takes.append(s) } else { cloud.append(d) }
+                continue
+            }
+            if d != recDir { Sessions.recover(d) }
+            if let s = Sessions.read(d) { takes.append(s) }
+        }
+        list = takes.sorted { $0.meta.date > $1.meta.date }
         if let s = selected, !list.contains(where: { $0.id == s }) { selected = nil }
+        waiting = Set(cloud)
+        fetchWaiting()
+    }
+
+    /// Takes whose session.json is still in the cloud. Each joins the list once it has downloaded.
+    @Published private(set) var waiting: Set<URL> = []
+    private var fetching: Set<URL> = []
+    private let cloudQueue = DispatchQueue(label: "leviathan.cloud-takes", qos: .utility)
+
+    private func fetchWaiting() {
+        for d in waiting where fetching.insert(d).inserted {
+            cloudQueue.async { [weak self] in
+                let s = Sessions.read(d)   // waits for the download
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.fetching.remove(d)
+                    // not waiting any more: the recordings folder changed, or a refresh already listed it.
+                    // Still nothing: offline, so it stays waiting and the next refresh tries again.
+                    guard let s, self.waiting.remove(d) != nil, !self.list.contains(s) else { return }
+                    self.list = (self.list + [s]).sorted { $0.meta.date > $1.meta.date }
+                }
+            }
+        }
+    }
+
+    nonisolated private static func read(_ dir: URL) -> Session? {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("session.json")),
+              let meta = SessionMeta.decode(data) else { return nil }
+        return Session(id: dir, meta: meta)
+    }
+
+    /// A cloud drive's placeholder: listed with its real size, but its contents aren't on this Mac. Asking doesn't download it.
+    nonisolated static func cloudOnly(_ url: URL) -> Bool {
+        var s = stat()
+        return lstat(url.path, &s) == 0 && s.st_flags & 0x4000_0000 != 0   // SF_DATALESS
     }
 
     /// A date and time written into a file name: 20261104_181844, 20261104_18:18:44, 2026-11-04 18.18.44, ... (local time).
@@ -207,8 +249,9 @@ final class Sessions: ObservableObject {
         let fm = FileManager.default
         let meta = dir.appendingPathComponent("session.json"), dry = dir.appendingPathComponent("dry.wav"), wet = dir.appendingPathComponent("wet.wav")
         guard fm.fileExists(atPath: dry.path) || fm.fileExists(atPath: wet.path) else { return }
+        // a take with its session file was finished properly; and never wait here for a cloud download
+        guard !fm.fileExists(atPath: meta.path), !cloudOnly(dry), !cloudOnly(wet) else { return }
         let dryDur = fixWavHeader(dry), wetDur = fixWavHeader(wet)
-        guard !fm.fileExists(atPath: meta.path) else { return }
         let date = (DateFormatter.folder.date(from: String(dir.lastPathComponent.prefix(19)))) ?? Date()
         let name = "Recovered " + DateFormatter.recovered.string(from: date)
         let m = SessionMeta(name: name, date: date, duration: dryDur ?? wetDur ?? 0, preset: "", settings: nil, source: nil)

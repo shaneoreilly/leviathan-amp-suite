@@ -422,7 +422,7 @@ struct RecordingsView: View {
             Rectangle().fill(line).frame(width: 1)
             if let s = rec.current { detail(s) } else {
                 VStack(spacing: 12) {
-                    Text(rec.list.isEmpty ? "No recordings yet" : "Select a recording").font(.inter(size: T(16) * UI))
+                    Text(!rec.list.isEmpty ? "Select a recording" : rec.waiting.isEmpty ? "No recordings yet" : "Waiting for your cloud drive to download your recordings").font(.inter(size: T(16) * UI))
                     Text("Press Rec (⌘R) to capture your dry guitar and the amp's output together.\nDry takes can be re-amped through any preset later.")
                         .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }

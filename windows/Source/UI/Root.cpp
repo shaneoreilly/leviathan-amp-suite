@@ -799,7 +799,7 @@ struct RecordingsScreen : Screen_ {
         }
         if (!cur) {
             g.setColour(theme::text); g.setFont(theme::font(16));
-            g.drawText(s.list.empty() ? "No recordings yet" : "Select a recording", detail().withSizeKeepingCentre(500, 30).translated(0, -30), juce::Justification::centred);
+            g.drawText(!s.list.empty() ? "Select a recording" : s.waiting.empty() ? "No recordings yet" : "Waiting for your cloud drive to download your recordings", detail().withSizeKeepingCentre(500, 30).translated(0, -30), juce::Justification::centred);
             g.setColour(theme::secondary); g.setFont(theme::font(11));
             g.drawFittedText("Press Rec (Ctrl+R) to capture your dry guitar and the amp's output together.\nDry takes can be re-amped through any preset later.",
                              detail().withSizeKeepingCentre(760, 50).translated(0, 14), juce::Justification::centred, 2);

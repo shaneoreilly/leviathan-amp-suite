@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cwchar>
 #pragma comment(lib, "powrprof.lib")
+#elif defined(__APPLE__)
+#include <sys/stat.h>
 #endif
 
 #ifdef _MSC_VER
@@ -150,6 +152,23 @@ std::string priorityName(int p) {
         case unknownPriority: return {};
         default: return std::to_string(p);   // real-time class values (16..31 range offsets)
     }
+}
+
+bool isCloudOnly(const std::string& path) {
+#ifdef _WIN32
+    const int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    if (n <= 1) return false;
+    std::wstring w((size_t) n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), n);
+    const DWORD a = GetFileAttributesW(w.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & 0x00400000) != 0;   // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+#elif defined(__APPLE__)
+    struct stat s {};
+    return lstat(path.c_str(), &s) == 0 && (s.st_flags & 0x40000000) != 0;   // SF_DATALESS
+#else
+    (void) path;
+    return false;
+#endif
 }
 
 }
