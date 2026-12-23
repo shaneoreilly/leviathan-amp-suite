@@ -225,6 +225,7 @@ The main changes in each release. Full notes are on the [releases page](https://
 
 | Version | Highlights |
 | --- | --- |
+| 0.8.2 | Opens normally when recordings are on a cloud drive that is slow or offline |
 | 0.8.1 | Tuner works with the sound off and follows the peg faster; clearer Off / On button; plain message when an interface is unplugged |
 | 0.8.0 | Search about 1,000 artists in Pitch to hear their tuning; open tunings and DADGAD; matching dropdowns; text colour; full-width top bar; ⌘1–4 shortcuts |
 | 0.7.2 | Recovers by itself when a USB interface stops responding |
